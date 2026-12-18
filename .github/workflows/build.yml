@@ -8,53 +8,185 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install toolchain
-        run: sudo apt-get update && sudo apt-get install -y mingw-w64 unzip curl
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 python3
 
-      - name: Download ScriptHookV SDK
+      - name: Generate ScriptHookV headers & import lib
         run: |
           set -e
-          URLS=(
-            "http://www.dev-c.com/files/ScriptHookV_SDK_1.0.617.1a.zip"
-            "https://www.dev-c.com/files/ScriptHookV_SDK_1.0.617.1a.zip"
-            "http://www.dev-c.com/files/ScriptHookV_SDK.zip"
-            "https://web.archive.org/web/2024id_/http://www.dev-c.com/files/ScriptHookV_SDK_1.0.617.1a.zip"
-            "https://web.archive.org/web/2022id_/http://www.dev-c.com/files/ScriptHookV_SDK_1.0.617.1a.zip"
-            "https://web.archive.org/web/2020id_/http://www.dev-c.com/files/ScriptHookV_SDK_1.0.617.1a.zip"
-            "https://web.archive.org/web/2023id_/http://www.dev-c.com/files/ScriptHookV_SDK.zip"
-          )
-          OK=0
-          for u in "${URLS[@]}"; do
-            echo "Trying $u"
-            if curl -L -A "Mozilla/5.0" --connect-timeout 15 --max-time 60 -o sdk.zip "$u"; then
-              if unzip -tq sdk.zip >/dev/null 2>&1; then
-                echo "Downloaded valid zip from $u"
-                OK=1
-                break
-              fi
-            fi
-          done
-          if [ "$OK" != "1" ]; then
-            echo "All SDK download URLs failed"
-            exit 1
-          fi
-          rm -rf sdk && mkdir -p sdk
-          unzip -q sdk.zip -d sdk
-          find sdk -maxdepth 3 -type f
+          cat > script.h <<'EOF'
+          #pragma once
+          #include <windows.h>
+          #include <cstdint>
+
+          extern "C" {
+              void scriptRegister(HMODULE module, void (*LP_SCRIPT_MAIN)());
+              void scriptUnregister(HMODULE module);
+              void scriptWait(DWORD wait);
+          }
+          #define WAIT(ms) scriptWait(ms)
+          EOF
+
+          cat > main.h <<'EOF'
+          #pragma once
+          #include "script.h"
+          EOF
+
+          cat > ScriptHookV.def <<'EOF'
+          LIBRARY ScriptHookV.dll
+          EXPORTS
+              scriptRegister
+              scriptUnregister
+              scriptWait
+              nativeInit
+              nativePush64
+              nativeCall
+          EOF
+
+          x86_64-w64-mingw32-dlltool -d ScriptHookV.def -l libScriptHookV.a
+
+          python3 - <<'PY'
+          import json, urllib.request, re
+
+          urls = [
+              "https://raw.githubusercontent.com/alloc8or/gta5-nativedb-data/master/natives.json",
+              "https://cdn.jsdelivr.net/gh/alloc8or/gta5-nativedb-data@master/natives.json",
+          ]
+          data = None
+          for u in urls:
+              try:
+                  print("Fetching", u)
+                  data = json.loads(urllib.request.urlopen(u, timeout=30).read().decode('utf-8'))
+                  break
+              except Exception as e:
+                  print("Failed", u, e)
+          if data is None:
+              raise RuntimeError("Could not download natives.json")
+
+          def map_type(t):
+              if t == 'void': return 'void'
+              if t in ('int','short','long','uint','unsigned int','DWORD'): return 'int'
+              if t in ('float','double'): return 'float'
+              if t in ('BOOL','bool'): return 'BOOL'
+              if t in ('char*','const char*'): return 'const char*'
+              if t == 'Vector3': return 'Vector3'
+              if t.endswith('*'):
+                  base = t[:-1]
+                  if base == 'Any': return 'int*'
+                  if base in ('char','const char'): return 'const char*'
+                  return map_type(base) + '*'
+              return t
+
+          keywords = set('alignas alignof and and_eq asm auto bitand bitor bool break case catch char class compl const constexpr const_cast continue decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register reinterpret_cast return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq'.split())
+
+          out = []
+          out.append('#pragma once')
+          out.append('#include <cstdint>')
+          out.append('#include <cstring>')
+          out.append('#include <type_traits>')
+          out.append('')
+          out.append('typedef int Ped;')
+          out.append('typedef int Entity;')
+          out.append('typedef int Vehicle;')
+          out.append('typedef int Player;')
+          out.append('typedef int Blip;')
+          out.append('typedef int Object;')
+          out.append('typedef int Cam;')
+          out.append('typedef int Pickup;')
+          out.append('typedef int ScrHandle;')
+          out.append('typedef int Any;')
+          out.append('typedef int BOOL;')
+          out.append('typedef unsigned int Hash;')
+          out.append('')
+          out.append('struct Vector3 {')
+          out.append('    float x; uint32_t _px;')
+          out.append('    float y; uint32_t _py;')
+          out.append('    float z; uint32_t _pz;')
+          out.append('    Vector3() : x(0), _px(0), y(0), _py(0), z(0), _pz(0) {}')
+          out.append('    Vector3(float X, float Y, float Z) : x(X), _px(0), y(Y), _py(0), z(Z), _pz(0) {}')
+          out.append('};')
+          out.append('')
+          out.append('extern "C" {')
+          out.append('    void nativeInit(uint64_t hash);')
+          out.append('    void nativePush64(uint64_t val);')
+          out.append('    uint64_t* nativeCall();')
+          out.append('}')
+          out.append('')
+          out.append('inline void pushArg(uint64_t v) { nativePush64(v); }')
+          out.append('inline void pushArg(int v) { nativePush64((uint64_t)(int64_t)v); }')
+          out.append('inline void pushArg(unsigned int v) { nativePush64((uint64_t)v); }')
+          out.append('inline void pushArg(bool v) { nativePush64(v ? 1ULL : 0ULL); }')
+          out.append('inline void pushArg(float v) { uint32_t u; std::memcpy(&u, &v, 4); nativePush64((uint64_t)u); }')
+          out.append('inline void pushArg(double v) { uint64_t u; std::memcpy(&u, &v, 8); nativePush64(u); }')
+          out.append('template<typename T> inline void pushArg(T* p) { nativePush64((uint64_t)p); }')
+          out.append('')
+          out.append('template<typename Ret = uint64_t, typename... Args>')
+          out.append('inline Ret invokeNative(uint64_t hash, Args... args) {')
+          out.append('    nativeInit(hash);')
+          out.append('    int dummy[] = { (pushArg(args), 0)... }; (void)dummy;')
+          out.append('    uint64_t* res = nativeCall();')
+          out.append('    if constexpr (std::is_void_v<Ret>) { return; }')
+          out.append('    else if constexpr (std::is_same_v<Ret, Vector3>) { return *(Vector3*)res; }')
+          out.append('    else if constexpr (std::is_same_v<Ret, float>) { float f=0; uint32_t u=(uint32_t)(*res); std::memcpy(&f,&u,4); return f; }')
+          out.append('    else if constexpr (std::is_same_v<Ret, bool>) { return res && ((*res) & 0xFF) != 0; }')
+          out.append('    else { return (Ret)(*res); }')
+          out.append('}')
+          out.append('')
+
+          for ns, funcs in data.items():
+              ns_clean = ns if re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', ns) else 'NS_' + re.sub(r'[^A-Za-z0-9_]', '_', ns)
+              out.append(f'namespace {ns_clean} {{')
+              seen = set()
+              for h, f in funcs.items():
+                  name = f.get('name', '')
+                  if not re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', name):
+                      continue
+                  ret = map_type(f.get('return_type', 'void'))
+                  params = f.get('parameters', [])
+                  plist = []
+                  cargs = []
+                  ok = True
+                  for idx, p in enumerate(params):
+                      pt = map_type(p.get('type', 'Any'))
+                      if not re.match(r'^[A-Za-z_][A-Za-z0-9_]*(\*)?$', pt):
+                          ok = False
+                          break
+                      pn = p.get('name') or f'p{idx}'
+                      pn = re.sub(r'[^A-Za-z0-9_]', '_', pn)
+                      if not pn or pn in keywords or pn[0].isdigit():
+                          pn = f'p{idx}'
+                      default = ' = 0'
+                      if pt == 'float': default = ' = 0.0f'
+                      elif pt.endswith('*'): default = ' = nullptr'
+                      elif pt == 'Vector3': default = ' = Vector3()'
+                      plist.append(f'{pt} {pn}{default}')
+                      cargs.append(pn)
+                  if not ok:
+                      continue
+                  sig_key = (name, tuple(map_type(p.get('type','Any')) for p in params))
+                  if sig_key in seen:
+                      continue
+                  seen.add(sig_key)
+                  sig = ', '.join(plist)
+                  call_args = ', '.join(cargs)
+                  inv_ret = ret if ret != 'void' else 'void'
+                  if ret == 'void':
+                      out.append(f'    inline void {name}({sig}) {{ invokeNative<void>(0x{int(h,16):016X}ULL' + (f', {call_args}' if call_args else '') + '); }')
+                  else:
+                      out.append(f'    inline {ret} {name}({sig}) {{ return invokeNative<{inv_ret}>(0x{int(h,16):016X}ULL' + (f', {call_args}' if call_args else '') + '); }')
+              out.append('}')
+              out.append('')
+
+          open('natives.h', 'w').write('\n'.join(out))
+          print("natives.h generated:", len(out), "lines")
+          PY
 
       - name: Compile ASI
         run: |
           set -e
-          sed -i 's/GET_PED_NEARBY_PEDS(playerPed, peds, -1)/GET_PED_NEARBY_PEDS(playerPed, (Any*)peds, -1)/g' SmartBodyguard8.cpp
-          INC_DIR=$(find sdk -type f -name "natives.h" -exec dirname {} \; | head -n 1)
-          LIB_FILE=$(find sdk -type f -name "ScriptHookV.lib" | head -n 1)
-          echo "INC_DIR=$INC_DIR"
-          echo "LIB_FILE=$LIB_FILE"
-          test -d "$INC_DIR"
-          test -f "$LIB_FILE"
+          sed -i 's/AI::TASK_/TASK::TASK_/g' SmartBodyguard8.cpp
           x86_64-w64-mingw32-g++ -std=c++17 SmartBodyguard8.cpp -o SmartBodyguard8.asi -shared \
-            -I "$INC_DIR" \
-            "$LIB_FILE" \
-            -static-libgcc -static-libstdc++ -Wl,--enable-stdcall-fixup
+            -I . -L . -lScriptHookV \
+            -static-libgcc -static-libstdc++
 
       - uses: actions/upload-artifact@v4
         with:
