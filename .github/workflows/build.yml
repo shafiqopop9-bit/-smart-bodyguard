@@ -5,13 +5,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y mingw-w64
-      - run: git clone --depth 1 https://github.com/AlexanderBlade/ScriptHookV_SDK.git sdk
-      - run: |
+
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 unzip
+
+      - name: Download ScriptHookV SDK
+        run: |
+          curl -L -o sdk.nupkg "https://www.nuget.org/api/v2/package/ScriptHookV.SDK/0.1.2"
+          unzip -q sdk.nupkg -d sdk_pkg
+          find sdk_pkg -type f
+
+      - name: Arrange SDK
+        run: |
+          mkdir -p sdk/inc sdk/lib
+          find sdk_pkg -name "*.h" -exec cp {} sdk/inc/ \;
+          find sdk_pkg -name "ScriptHookV.lib" -exec cp {} sdk/lib/ \;
+          ls -la sdk/inc sdk/lib
+
+      - name: Compile ASI
+        run: |
           x86_64-w64-mingw32-g++ -std=c++17 SmartBodyguard8.cpp -o SmartBodyguard8.asi -shared \
-            -I sdk/inc -L sdk/lib -lScriptHookV -static-libgcc -static-libstdc++ || \
-          x86_64-w64-mingw32-g++ -std=c++17 SmartBodyguard8.cpp -o SmartBodyguard8.asi -shared \
-            -I sdk/inc sdk/lib/ScriptHookV.lib -static-libgcc -static-libstdc++
+            -I sdk/inc \
+            sdk/lib/ScriptHookV.lib \
+            -static-libgcc -static-libstdc++ -Wl,--enable-stdcall-fixup
+
       - uses: actions/upload-artifact@v4
         with:
           name: SmartBodyguard8-asi
