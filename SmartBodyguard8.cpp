@@ -1,5 +1,6 @@
 #include "script.h"
 #include "natives.h"
+#include "main.h"
 #include <windows.h>
 #include <vector>
 #include <cmath>
@@ -179,7 +180,6 @@ static void ManageVehicle(Ped playerPed, Vehicle playerVeh, DWORD now) {
         }
     }
 
-    // Player car ke free passenger seats me guards bithao
     int maxP = VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(playerVeh);
     for (int seat = 0; seat < maxP; ++seat) {
         if (!VEHICLE::IS_VEHICLE_SEAT_FREE(playerVeh, seat)) continue;
@@ -192,7 +192,6 @@ static void ManageVehicle(Ped playerPed, Vehicle playerVeh, DWORD now) {
         }
     }
 
-    // Bache hue on-foot guards ko chase car me ya nayi car me daalo
     for (size_t i = 0; i < g_guards.size(); ++i) {
         Ped gp = g_guards[i].ped;
         if (!ENTITY::DOES_ENTITY_EXIST(gp)) continue;
@@ -230,7 +229,7 @@ static void ManageVehicle(Ped playerPed, Vehicle playerVeh, DWORD now) {
         if (!placed) {
             Vehicle car = SpawnChaseCar(playerPed, playerVeh);
             if (car != 0) {
-                PED::SET_PED_INTO_VEHICLE(gp, car, -1); // driver
+                PED::SET_PED_INTO_VEHICLE(gp, car, -1);
                 g_chaseCars.push_back(car);
             }
         }
@@ -393,4 +392,16 @@ void ScriptMain() {
 
         WAIT(0);
     }
+}
+
+BOOL APIENTRY DllMain(HMODULE hInstance, DWORD reason, LPVOID reserved) {
+    switch (reason) {
+    case DLL_PROCESS_ATTACH:
+        scriptRegister(hInstance, ScriptMain);
+        break;
+    case DLL_PROCESS_DETACH:
+        scriptUnregister(hInstance);
+        break;
+    }
+    return TRUE;
 }
