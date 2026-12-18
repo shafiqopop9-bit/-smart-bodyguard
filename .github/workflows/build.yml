@@ -10,18 +10,15 @@ jobs:
       - name: Install toolchain
         run: sudo apt-get update && sudo apt-get install -y mingw-w64
 
-      - name: Clone SHVDN SDK
-        run: |
-          git clone --depth 1 https://github.com/scripthookvdotnet/scripthookvdotnet.git sdkrepo
-          ls sdkrepo/source/core/sdk/inc
-          ls sdkrepo/source/core/sdk/lib
+      - name: Clone SDK
+        run: git clone --depth 1 https://github.com/DevBlocky/ScriptHookV_Template.git sdk
 
       - name: Compile ASI
         run: |
           x86_64-w64-mingw32-g++ -std=c++17 SmartBodyguard8.cpp -o SmartBodyguard8.asi -shared \
-            -I sdkrepo/source/core/sdk/inc \
-            sdkrepo/source/core/sdk/lib/ScriptHookV.lib \
-            -static-libgcc -static-libstdc++
+            -I sdk -I sdk/inc \
+            sdk/lib/ScriptHookV.lib \
+            -static-libgcc -static-libstdc++ -Wl,--enable-stdcall-fixup
 
       - uses: actions/upload-artifact@v4
         with:
