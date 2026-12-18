@@ -1,4 +1,5 @@
-name: Build SmartBodyguard8
+
+        name: Build SmartBodyguard8
 on: [push, workflow_dispatch]
 
 jobs:
@@ -10,7 +11,7 @@ jobs:
       - name: Install toolchain
         run: sudo apt-get update && sudo apt-get install -y mingw-w64 python3
 
-      - name: Generate ScriptHookV headers & import lib
+      - name: Generate headers
         run: |
           set -e
           cat > script.h <<'EOF'
@@ -63,6 +64,7 @@ jobs:
               raise RuntimeError("Could not download natives.json")
 
           def map_type(t):
+              t = t.strip()
               if t == 'void': return 'void'
               if t in ('int','short','long','uint','unsigned int','DWORD'): return 'int'
               if t in ('float','double'): return 'float'
@@ -70,7 +72,7 @@ jobs:
               if t in ('char*','const char*'): return 'const char*'
               if t == 'Vector3': return 'Vector3'
               if t.endswith('*'):
-                  base = t[:-1]
+                  base = t[:-1].strip()
                   if base == 'Any': return 'int*'
                   if base in ('char','const char'): return 'const char*'
                   return map_type(base) + '*'
@@ -98,11 +100,9 @@ jobs:
           out.append('typedef unsigned int Hash;')
           out.append('')
           out.append('struct Vector3 {')
-          out.append('    float x; uint32_t _px;')
-          out.append('    float y; uint32_t _py;')
-          out.append('    float z; uint32_t _pz;')
-          out.append('    Vector3() : x(0), _px(0), y(0), _py(0), z(0), _pz(0) {}')
-          out.append('    Vector3(float X, float Y, float Z) : x(X), _px(0), y(Y), _py(0), z(Z), _pz(0) {}')
+          out.append('    float x; float y; float z;')
+          out.append('    Vector3() : x(0), y(0), z(0) {}')
+          out.append('    Vector3(float X, float Y, float Z) : x(X), y(Y), z(Z) {}')
           out.append('};')
           out.append('')
           out.append('extern "C" {')
@@ -118,11 +118,12 @@ jobs:
           out.append('inline void pushArg(float v) { uint32_t u; std::memcpy(&u, &v, 4); nativePush64((uint64_t)u); }')
           out.append('inline void pushArg(double v) { uint64_t u; std::memcpy(&u, &v, 8); nativePush64(u); }')
           out.append('template<typename T> inline void pushArg(T* p) { nativePush64((uint64_t)p); }')
+          out.append('inline void pushArg(Vector3 v) { uint64_t xy; std::memcpy(&xy, &v.x, 8); uint64_t z; std::memcpy(&z, &v.z, 4); nativePush64(xy); nativePush64(z); }')
           out.append('')
           out.append('template<typename Ret = uint64_t, typename... Args>')
           out.append('inline Ret invokeNative(uint64_t hash, Args... args) {')
           out.append('    nativeInit(hash);')
-          out.append('    int dummy[] = { (pushArg(args), 0)... }; (void)dummy;')
+          out.append('    if constexpr (sizeof...(Args) > 0) { int dummy[] = { (pushArg(args), 0)... }; (void)dummy; }')
           out.append('    uint64_t* res = nativeCall();')
           out.append('    if constexpr (std::is_void_v<Ret>) { return; }')
           out.append('    else if constexpr (std::is_same_v<Ret, Vector3>) { return *(Vector3*)res; }')
@@ -147,7 +148,7 @@ jobs:
                   ok = True
                   for idx, p in enumerate(params):
                       pt = map_type(p.get('type', 'Any'))
-                      if not re.match(r'^[A-Za-z_][A-Za-z0-9_]*(\*)?$', pt):
+                      if pt not in ('void','int','float','BOOL','const char*','Vector3','Hash','Ped','Entity','Vehicle','Player','Blip','Object','Cam','Pickup','ScrHandle','Any') and not re.match(r'^[A-Za-z_][A-Za-z0-9_]*\*$', pt):
                           ok = False
                           break
                       pn = p.get('name') or f'p{idx}'
@@ -183,7 +184,9 @@ jobs:
       - name: Compile ASI
         run: |
           set -e
+          sed -i '/SET_PED_DIES_WHEN_INJURED/d' SmartBodyguard8.cpp
           sed -i 's/AI::TASK_/TASK::TASK_/g' SmartBodyguard8.cpp
+          sed -i 's/GET_PED_NEARBY_PEDS(playerPed, peds, -1)/GET_PED_NEARBY_PEDS(playerPed, (int*)peds, -1)/g' SmartBodyguard8.cpp
           x86_64-w64-mingw32-g++ -std=c++17 SmartBodyguard8.cpp -o SmartBodyguard8.asi -shared \
             -I . -L . -lScriptHookV \
             -static-libgcc -static-libstdc++
